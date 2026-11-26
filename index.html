@@ -350,6 +350,12 @@
   }
 
   /* Check your week, Other hours, Send hours to be paid (Ash, 13 Oct 2026) */
+  /* v40 (Ash, 26 Nov 2026): last week opened by the office */
+  .late-bar { margin: 0 0 12px; background: var(--surface); border: 1px solid #f59e0b; border-radius: 14px; padding: 10px 12px; }
+  .late-bar .lb-note { font-size: 13px; color: var(--text-muted); margin-bottom: 8px; }
+  .late-bar .lb-tabs { display: flex; gap: 8px; }
+  .late-bar .lb-tabs button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--text); font-weight: 700; }
+  .late-bar .lb-tabs button.on { background: #f59e0b; border-color: #f59e0b; color: #111; }
   .pay-card { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
   .pay-card h3 { margin: 0 0 4px; font-size: 1.05rem; }
   .pay-card .muted, .other-hint { color: var(--text-muted); font-size: .85rem; }
@@ -390,6 +396,7 @@
 
     <!-- WEEK VIEW -->
     <section id="weekView">
+      <div class="late-bar hidden" id="lateBar"></div>
       <div class="week-meta" id="weekMeta"></div>
       <div class="tiles" id="tiles"></div>
       <div class="pay-card hidden" id="payCard"></div>
@@ -468,7 +475,7 @@
 
   </main>
 
-  <div class="version">v39</div>
+  <div class="version">v40</div>
 </div>
 
 <!-- Other hours (Ash, 13 Oct 2026) -->
@@ -643,7 +650,10 @@ let state = {
   currentUserId: null,
   currentDay: null,
   weekEntries: {},
-  periodStart: null   // ISO date (Monday) of the current week — always the live one
+  periodStart: null,  // ISO date (Monday) of the week on screen (the live one, or last week when the office has opened it)
+  livePeriod: null,   // ISO date (Monday) of the live week
+  late: null,         // last week opened by the office: {id, weekStart, until, by}
+  lateMode: false     // showing last week
 };
 
 function pad(n) { return n < 10 ? "0" + n : "" + n; }
@@ -977,8 +987,13 @@ function copyReport() { const t = document.getElementById("reportText").textCont
 
 async function renderWeek() {
   const today = new Date();
-  const periodStart = getPeriodStart(today);
+  const livePs = getPeriodStart(today);
+  state.livePeriod = isoDate(livePs);
+  await loadLate();
+  if (!state.late) state.lateMode = false;
+  const periodStart = state.lateMode ? new Date(state.late.weekStart + "T00:00:00") : livePs;
   state.periodStart = isoDate(periodStart);
+  renderLateBar();
   const periodEnd = new Date(periodStart); periodEnd.setDate(periodStart.getDate() + 6);
   document.getElementById("weekMeta").textContent =
     "Week: " + fmtLong(periodStart) + " – " + fmtLong(periodEnd);
@@ -1008,7 +1023,59 @@ async function renderWeek() {
     }
     tilesEl.appendChild(btn);
   }
-  renderPayCard();
+  if (state.lateMode) renderLateCard(); else renderPayCard();
+}
+
+// ---------- Last week opened by the office (v40, Ash, 26 Nov 2026) ----------
+// Ash: "Cossie missed Friday... I should be able to pick someone and let them amend their last week's hours... 48 hours...
+// it'll show a little date bar... once he presses approve, that's fine, it sends it." The office opens it on the Staff Hours
+// page; days saved here go on their real date as normal; Send (or the time running out) carries anything changed into
+// this week's pay (Job Planner: dgc_late_access, ts_late_access, ts_late_send).
+async function loadLate() {
+  state.late = null;
+  if (!state.operative) return;
+  try {
+    const r = await fetch(PLANNER_URL + "/rest/v1/rpc/ts_late_access", { method: "POST", headers: { apikey: PLANNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ p_staff_name: state.operative }) });
+    const g = r.ok ? await r.json() : null;
+    if (g && g.weekStart && new Date(g.until).getTime() > Date.now() && g.weekStart < state.livePeriod) state.late = g;
+  } catch (e) {}
+}
+function lateUntilText() {
+  return new Date(state.late.until).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+function renderLateBar() {
+  const bar = document.getElementById("lateBar");
+  if (!state.late) { bar.classList.add("hidden"); bar.innerHTML = ""; return; }
+  const ws = new Date(state.late.weekStart + "T00:00:00");
+  bar.innerHTML = '<div class="lb-note">Last week (' + escapeHtml(fmtShort(ws)) + ' on) is open for you until ' + escapeHtml(lateUntilText()) + '.</div>' +
+    '<div class="lb-tabs"><button type="button" class="' + (state.lateMode ? "on" : "") + '" onclick="setLateMode(true)">Last week</button>' +
+    '<button type="button" class="' + (state.lateMode ? "" : "on") + '" onclick="setLateMode(false)">This week</button></div>';
+  bar.classList.remove("hidden");
+}
+function setLateMode(on) { state.lateMode = !!on && !!state.late; renderWeek(); }
+function renderLateCard() {
+  const card = document.getElementById("payCard");
+  let total = 0; Object.values(state.weekEntries).forEach(e => total += Number(e.hours) || 0);
+  card.innerHTML = '<h3>Last week</h3><div class="muted">Add the day you missed, or fix one, then press Send. ' +
+    'Anything you add or change is paid with this week\'s pay.</div>' +
+    '<div class="pay-total"><span>Your hours last week</span><b>' + fmtHM(total) + '</b></div>' +
+    '<button class="save-btn" type="button" onclick="sendLate()">Send last week\'s hours</button>' +
+    '<div class="muted" style="margin-top:6px;text-align:center">Open until ' + escapeHtml(lateUntilText()) + '. If you don\'t press Send, it sends itself then.</div>';
+  card.classList.remove("hidden");
+}
+async function sendLate() {
+  if (!state.late) return;
+  if (!confirm("Send last week's hours? Last week then closes again.")) return;
+  try {
+    const r = await fetch(PLANNER_URL + "/rest/v1/rpc/ts_late_send", { method: "POST", headers: { apikey: PLANNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ p_staff_name: state.operative, p_id: state.late.id }) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) { alert("Not sent: " + ((j && j.message) || "please try again")); return; }
+    const n = (j && j.corrections) ? j.corrections.length : 0;
+    let add = 0; ((j && j.corrections) || []).forEach(c => add += Number(c.new) - Number(c.old));
+    alert(n ? "Sent. " + fmtHM(Math.abs(add)) + (add < 0 ? " less" : " extra") + " will be paid with this week's pay." : "Sent. Nothing had changed, so your pay stays the same.");
+  } catch (e) { alert("Not sent: please check your signal and try again."); return; }
+  state.lateMode = false;
+  renderWeek();
 }
 
 // Ash, 20 Sep 2026: "take away the complete button, it automatically
@@ -1197,7 +1264,7 @@ function recalcHours() {
 }
 
 function pushToJobPlanner(entry) {
-  fetch(PLANNER_URL + "/rest/v1/rpc/upsert_dgc_timesheet", {
+  return fetch(PLANNER_URL + "/rest/v1/rpc/upsert_dgc_timesheet", {
     method: "POST",
     headers: {
       apikey: PLANNER_KEY,
@@ -1230,6 +1297,10 @@ function checkDesc() {
   return ok;
 }
 async function saveDay() {
+  if (state.lateMode && (!state.late || new Date(state.late.until).getTime() <= Date.now())) {
+    alert("Last week has closed, so this day can't be changed now. Ask the office if you still need it.");
+    state.lateMode = false; showWeek(); return;
+  }
   if (!checkDesc()) {
     document.getElementById("descError").classList.remove("hidden");
     document.getElementById("descInput").focus();
@@ -1282,8 +1353,9 @@ async function saveDay() {
 
   if (error) { alert("Couldn't save: " + error.message); return; }
 
-  pushToJobPlanner(entry);
-  await autoConfirmPeriod();
+  const pushed = pushToJobPlanner(entry);
+  if (state.lateMode) await pushed; /* so Send right after sees the day */
+  else await autoConfirmPeriod();
 
   document.getElementById("headerTitle").textContent = "";
   showWeek();
@@ -1437,7 +1509,7 @@ function checkForNewWeek() {
   const weekViewVisible = !document.getElementById("weekView").classList.contains("hidden");
   if (!weekViewVisible) return; // don't yank someone off an in-progress day entry
   const nowPeriod = isoDate(getPeriodStart(new Date()));
-  if (nowPeriod !== state.periodStart) renderWeek();
+  if (nowPeriod !== state.livePeriod) { state.lateMode = false; renderWeek(); } else if (state.late && new Date(state.late.until).getTime() <= Date.now()) renderWeek();
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") checkForNewWeek();
