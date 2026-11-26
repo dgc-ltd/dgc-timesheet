@@ -221,6 +221,17 @@
     text-decoration: none;
     cursor: pointer;
   }
+  /* Another job in the same day (v41, Ash, 26 Nov 2026) */
+  .parts-box { margin: -10px 0 20px; }
+  .add-job-btn { width: 100%; padding: 13px; border-radius: 10px; border: 1px dashed rgba(245,158,11,.55); background: transparent; color: var(--link-accent); font-weight: 700; font-size: 1rem; cursor: pointer; }
+  .part-card { border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin: 0 0 12px; background: rgba(0,0,0,.18); }
+  .part-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-weight: 800; font-family: "Archivo", inherit; }
+  .part-x { background: none; border: 1px solid var(--border); color: var(--text-muted); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+  .part-card .field { margin-bottom: 10px; }
+  .parts-sum { margin: 4px 0 12px; padding: 11px 12px; border-radius: 10px; font-weight: 700; text-align: center; line-height: 1.45; font-variant-numeric: tabular-nums; }
+  .parts-sum.ok { background: rgba(34,197,94,.12); color: #86efac; border: 1px solid rgba(34,197,94,.4); }
+  .parts-sum.bad { background: rgba(239,68,68,.12); color: #fca5a5; border: 1px solid rgba(239,68,68,.45); }
+  .job-warn { margin-top: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid #d29922; background: rgba(210,153,34,.14); font-size: .95rem; line-height: 1.4; }
   .hours-display {
     text-align: center;
     font-size: 1.2rem;
@@ -418,7 +429,7 @@
     <section id="dayView" class="hidden">
 
       <div class="field">
-        <label>Site</label>
+        <label id="siteLabel">Site</label>
         <select id="siteSelect" onchange="onSiteChange()"></select>
         <div id="siteWarn" class="hidden" role="status" style="margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid #d29922;background:rgba(210,153,34,.14);font-size:.95rem;line-height:1.4"></div>
         <a class="add-site-link" id="addSiteLink" onclick="showAddSite()">+ Add new site</a>
@@ -437,7 +448,7 @@
       </div>
 
       <div class="field">
-        <label>Description of Work</label>
+        <label id="descLabel">Description of Work</label>
         <textarea id="descInput" placeholder="e.g. Excavating trench, laying pipe..." oninput="checkDesc()"></textarea>
         <div class="auth-error hidden" id="descError">Say what you did and where on site, in a few words (for example: dug and laid 12 m of 150 pipe, Area B). You can't send without it.</div>
       </div>
@@ -463,19 +474,26 @@
 
       <div class="hours-display" id="hoursDisplay">Hours: 0h 0m</div>
 
+      <!-- Another job the same day (v41, Ash, 26 Nov 2026): "I was 2 hours here, 4 hours there" -->
+      <div class="parts-box" id="partsBox">
+        <div id="partsList"></div>
+        <div class="parts-sum hidden" id="partsSum"></div>
+        <button class="add-job-btn" type="button" id="addJobBtn" onclick="addPart()">+ Add another job (sent to another job today?)</button>
+      </div>
+
       <div class="field">
         <label>Notes (optional)</label>
         <textarea id="notesInput" placeholder="Optional"></textarea>
       </div>
 
       <button class="save-btn" id="saveDayBtn" onclick="saveDay()">Save &amp; Send</button>
-      <button class="other-btn" type="button" onclick="openOther(state.currentDay)">+ Other hours (training, travel, another job)</button>
-      <div class="other-hint">Only if part of your day wasn't on this site</div>
+      <button class="other-btn" type="button" onclick="openOther(state.currentDay)">+ Other hours (training, travel)</button>
+      <div class="other-hint">For another job, use + Add another job above</div>
     </section>
 
   </main>
 
-  <div class="version">v40</div>
+  <div class="version">v41</div>
 </div>
 
 <!-- Other hours (Ash, 13 Oct 2026) -->
@@ -1116,6 +1134,7 @@ async function openDay(iso) {
   document.getElementById("backBtn").classList.remove("hidden");
 
   const entry = state.weekEntries[iso];
+  state.showAllJobs = false;
   await populateSites(entry);
 
   document.getElementById("newSiteField").classList.add("hidden");
@@ -1131,6 +1150,7 @@ async function openDay(iso) {
   recalcHours();
   checkDesc();
   document.getElementById("descError").classList.add("hidden");
+  await loadParts(iso);
 }
 // Times as 8:00 am / 5:00 pm, not 24-hour (Ash, 13 Oct 2026). Values stay "HH:MM" as before.
 function timeLabel(v) {
@@ -1170,22 +1190,14 @@ function onBillable() {
 }
 
 async function populateSites(entry) {
-  const names = await getSiteList();
+  await Promise.all([loadRecent(), loadJobCheck()]);
+  const names = state.siteNames = await getSiteList();
   const sel = document.getElementById("siteSelect");
   sel.innerHTML = "";
   const blank = document.createElement("option");
   blank.value = ""; blank.textContent = "Select a site...";
   sel.appendChild(blank);
-  const use = state.siteUse || {};
-  const top = names.filter(n => use[tsKey(n)] > 0).sort((a, b) => use[tsKey(b)] - use[tsKey(a)] || a.localeCompare(b)).slice(0, 6);
-  const addGroup = (label, list) => {
-    if (!list.length) return;
-    const g = document.createElement("optgroup"); g.label = label;
-    list.forEach(n => { const opt = document.createElement("option"); opt.value = n; opt.textContent = n; g.appendChild(opt); });
-    sel.appendChild(g);
-  };
-  addGroup("Most used", top);
-  addGroup(top.length ? "All sites" : "Sites", names.filter(n => !top.includes(n)));
+  fillJobOptions(sel, names);
   if (entry) {
     if (![...sel.options].some(o => o.value === entry.site)) {
       const opt = document.createElement("option");
@@ -1197,6 +1209,132 @@ async function populateSites(entry) {
     sel.value = "";
   }
   onSiteChange();
+}
+
+// The job list (v41, Ash, 26 Nov 2026: "all old jobs will show... it's going to get cluttered"). First: jobs running on the
+// Job Planner and anything someone has worked on in the last 10 days, most used first. Older and not-started jobs sit
+// behind "More jobs (older or not started)...", and picking one of those gets the "Are you sure?" check.
+const MORE_JOBS = "__more__";
+async function loadRecent() {
+  if (state.recent) return state.recent;
+  state.recent = {};
+  try {
+    const r = await fetch(PLANNER_URL + "/rest/v1/rpc/ts_recent_sites", { method: "POST", headers: { apikey: PLANNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ p_days: 42 }) });
+    if (r.ok) (await r.json()).forEach(x => { if (x.site) state.recent[tsKey(x.site)] = x; });
+  } catch (e) {}
+  return state.recent;
+}
+function isCurrentJob(n) {
+  const j = (state.jobCheck || {})[tsKey(n)], rec = (state.recent || {})[tsKey(n)];
+  const threeWk = new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10);
+  return OWN_PLACES.test(n) || (j && /running|live|started|on ?site/i.test(j.status || "")) || (rec && rec.last_date >= threeWk);
+}
+function fillJobOptions(sel, names, keep) {
+  const use = state.siteUse || {};
+  const byUse = (a, b) => (use[tsKey(b)] || 0) - (use[tsKey(a)] || 0) || a.localeCompare(b);
+  const cur = names.filter(isCurrentJob).sort(byUse);
+  const rest = names.filter(n => !cur.includes(n)).sort((a, b) => a.localeCompare(b));
+  const addGroup = (label, list) => {
+    if (!list.length) return;
+    const g = document.createElement("optgroup"); g.label = label;
+    list.forEach(n => { const opt = document.createElement("option"); opt.value = n; opt.textContent = n; g.appendChild(opt); });
+    sel.appendChild(g);
+  };
+  addGroup("Jobs on now", cur);
+  if (state.showAllJobs || !cur.length) addGroup("Older or not started", rest);
+  else if (rest.length) { const o = document.createElement("option"); o.value = MORE_JOBS; o.textContent = "More jobs (older or not started)..."; sel.appendChild(o); }
+  if (keep && ![...sel.options].some(o => o.value === keep)) { const o = document.createElement("option"); o.value = keep; o.textContent = keep; sel.insertBefore(o, sel.options[1] || null); }
+}
+
+// ---------- Another job the same day (v41, Ash, 26 Nov 2026) ----------
+// Ash: "an easy add job so they can say where they are. If they get sent to another job, add another job, and then that
+// has its own timesheet where they say what they did there... 2 hours here, 4 hours there, 2 hours there."
+// The first job is the Site at the top; its hours are whatever is left of the day. Each added job has its own hours and
+// its own description. Pay is unchanged (the day's hours); each job's share is saved to the Job Planner (ts_save_parts)
+// so the office can see what each job cost.
+state.parts = [];
+function partsTotal() { return state.parts.reduce((s, p) => s + (parseFloat(p.hours) || 0), 0); }
+async function addPart(p) {
+  state.parts.push(p || { site: "", hours: "", description: "" });
+  await renderParts();
+  const cards = document.querySelectorAll(".part-card"); const last = cards[cards.length - 1];
+  if (!p && last) { last.scrollIntoView({ behavior: "smooth", block: "center" }); last.querySelector("select").focus(); }
+}
+function removePart(i) { state.parts.splice(i, 1); renderParts(); }
+async function renderParts() {
+  const list = document.getElementById("partsList");
+  const names = state.siteNames || (state.siteNames = await getSiteList());
+  list.innerHTML = "";
+  state.parts.forEach((p, i) => {
+    const card = document.createElement("div"); card.className = "part-card";
+    card.innerHTML = '<div class="part-head"><span>Job ' + (i + 2) + '</span><button type="button" class="part-x">Remove</button></div>' +
+      '<div class="field"><label>Which job?</label><select></select><div class="job-warn hidden"></div></div>' +
+      '<div class="field"><label>Hours on this job</label><input type="number" min="0.25" step="0.25" inputmode="decimal" placeholder="e.g. 2"></div>' +
+      '<div class="field"><label>What you did there</label><textarea placeholder="e.g. Helped pour the base for the tank, 2 hours"></textarea>' +
+      '<div class="auth-error hidden">Say what you did there in a few words. You can\'t send without it.</div></div>';
+    const sel = card.querySelector("select"), hrs = card.querySelector("input"), desc = card.querySelector("textarea"), warn = card.querySelector(".job-warn");
+    const blank = document.createElement("option"); blank.value = ""; blank.textContent = "Pick the job..."; sel.appendChild(blank);
+    fillJobOptions(sel, names, p.site);
+    sel.value = p.site || "";
+    hrs.value = p.hours; desc.value = p.description;
+    card.querySelector(".part-x").onclick = () => removePart(i);
+    sel.onchange = async () => {
+      if (sel.value === MORE_JOBS) { state.showAllJobs = true; p.site = ""; await renderParts(); return; }
+      p.site = sel.value; showJobWarn(sel, warn); renderPartsSum();
+    };
+    hrs.oninput = () => { p.hours = hrs.value; renderPartsSum(); };
+    desc.oninput = () => { p.description = desc.value; if (descOk(desc.value)) card.querySelector(".auth-error").classList.add("hidden"); };
+    if (p.site) showJobWarn(sel, warn);
+    list.appendChild(card);
+  });
+  const many = state.parts.length > 0;
+  document.getElementById("siteLabel").textContent = many ? "First job" : "Site";
+  document.getElementById("descLabel").textContent = many ? "What you did on the first job" : "Description of Work";
+  document.getElementById("addJobBtn").textContent = many ? "+ Add another job" : "+ Add another job (sent to another job today?)";
+  document.getElementById("addJobBtn").classList.toggle("hidden", state.parts.length >= 5);
+  renderPartsSum();
+}
+function renderPartsSum() {
+  const box = document.getElementById("partsSum");
+  if (!box) return;
+  if (!state.parts.length) { box.classList.add("hidden"); return; }
+  const day = recalcHours(), other = partsTotal(), first = Math.round((day - other) * 100) / 100;
+  const site = document.getElementById("siteSelect").value || "first job";
+  const lines = [[site === MORE_JOBS ? "first job" : site, first]].concat(state.parts.map((p, i) => [p.site || "Job " + (i + 2), parseFloat(p.hours) || 0]));
+  const ok = first > 0;
+  box.className = "parts-sum " + (ok ? "ok" : "bad");
+  box.innerHTML = lines.map(([n, h]) => escapeHtml(n) + ": " + fmtHM(h)).join("<br>") + "<br><b>Day: " + fmtHM(day) + "</b>" +
+    (ok ? "" : "<br>The other jobs add up to the whole day or more. Check the hours, or the start and finish times.");
+}
+// Problems that stop Save, in plain words (empty = fine)
+function partsProblems() {
+  if (!state.parts.length) return [];
+  const out = [], day = recalcHours(), cards = document.querySelectorAll(".part-card");
+  state.parts.forEach((p, i) => {
+    const n = "Job " + (i + 2);
+    if (!p.site || p.site === MORE_JOBS) out.push(n + ": pick the job.");
+    if (!(parseFloat(p.hours) > 0)) out.push(n + ": put the hours you were there.");
+    if (!descOk(p.description)) { out.push(n + ": say what you did there."); if (cards[i]) cards[i].querySelector(".auth-error").classList.remove("hidden"); }
+  });
+  if (day - partsTotal() <= 0) out.push("The other jobs add up to the whole day or more, so there are no hours left for the first job.");
+  return out;
+}
+async function loadParts(iso) {
+  state.parts = [];
+  try {
+    const r = await fetch(PLANNER_URL + "/rest/v1/rpc/ts_get_parts", { method: "POST", headers: { apikey: PLANNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ p_staff_name: state.operative, p_from: iso, p_to: iso }) });
+    if (r.ok) { const rows = await r.json(); state.parts = rows.filter(x => x.part_no > 1).map(x => ({ site: x.site, hours: String(Number(x.hours)), description: x.description || "" })); }
+  } catch (e) {}
+  await renderParts();
+}
+async function saveParts(entry) {
+  const parts = !state.parts.length ? [] : [{ site: entry.site, hours: Math.round((entry.hours - partsTotal()) * 100) / 100, description: entry.description }]
+    .concat(state.parts.map(p => ({ site: p.site, hours: parseFloat(p.hours), description: p.description.trim() })));
+  try {
+    const r = await fetch(PLANNER_URL + "/rest/v1/rpc/ts_save_parts", { method: "POST", headers: { apikey: PLANNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ p_staff_name: state.operative, p_work_date: entry.entry_date, p_parts: parts }) });
+    if (!r.ok) throw new Error(await r.text());
+    return true;
+  } catch (e) { alert("Your day is saved, but the split between jobs didn't save (" + e.message + "). Open the day and press Save again."); return false; }
 }
 
 function showAddSite() {
@@ -1216,23 +1354,33 @@ async function loadJobCheck() {
   } catch (e) {}
   return state.jobCheck;
 }
-async function onSiteChange() {
-  const box = document.getElementById("siteWarn");
-  const site = document.getElementById("siteSelect").value;
-  box.classList.add("hidden");
-  if (!site || /workshop|yard|driving|training|minor works|stores|office/i.test(site)) return;
+// v41 (26 Nov 2026): our own yard, workshop, stores, driving, travel and training are never questioned. "Office" is no longer
+// skipped: Aaron's day went to "Laxey Glen Mill - Office Refurbishment" (a job not started) with no question asked.
+const OWN_PLACES = /workshop|yard|driving|training|minor works|stores|travel/i;
+async function jobWhy(site) {
+  if (!site || site === MORE_JOBS || OWN_PLACES.test(site)) return "";
   const jobs = await loadJobCheck();
-  if (!Object.keys(jobs).length) return;   // couldn't check: say nothing
-  if (document.getElementById("siteSelect").value !== site) return;
+  if (!Object.keys(jobs).length) return "";   // couldn't check: say nothing
   const j = jobs[tsKey(site)], today = new Date().toISOString().slice(0, 10);
-  let why = "";
-  if (!j) { if (!((state.siteUse || {})[tsKey(site)] > 1)) why = "This job isn't on the Job Planner, and hardly anyone has used it lately."; }
-  else if (j.start_date && j.start_date > today) why = "This job isn't due to start until " + new Date(j.start_date + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" }) + ".";
-  else if (j.status && !/running|live|started|on ?site/i.test(j.status)) why = "This job hasn't started yet.";
-  else if (!j.others_3wk) why = "Nobody else has put hours on this job in the last 3 weeks.";
-  if (!why) return;
-  box.innerHTML = "<b>Are you sure this is the right job?</b><br>" + why + " If it is, carry on. If not, pick the right one above.";
+  if (!j) return (state.recent || {})[tsKey(site)] ? "" : "This job isn't on the Job Planner, and nobody has put hours on it in the last 6 weeks.";
+  if (j.start_date && j.start_date > today) return "This job isn't due to start until " + new Date(j.start_date + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" }) + ".";
+  if (j.status && !/running|live|started|on ?site/i.test(j.status)) return "This job hasn't started yet.";
+  if (!j.others_3wk) return "Nobody else has put hours on this job in the last 3 weeks.";
+  return "";
+}
+async function showJobWarn(sel, box) {
+  const site = sel.value;
+  box.classList.add("hidden");
+  const why = await jobWhy(site);
+  if (!why || sel.value !== site) return;
+  box.innerHTML = "<b>Are you sure this is the right job?</b><br>" + why + " If it is, carry on. If not, pick the right one.";
   box.classList.remove("hidden");
+}
+async function onSiteChange() {
+  const sel = document.getElementById("siteSelect");
+  if (sel.value === MORE_JOBS) { state.showAllJobs = true; await populateSites({ site: "" }); sel.focus(); return; }
+  await showJobWarn(sel, document.getElementById("siteWarn"));
+  renderPartsSum();
 }
 
 function recalcHours() {
@@ -1260,6 +1408,7 @@ function recalcHours() {
     const tot = (legacyEntry ? 0 : enteredBreak) + enteredLunch, off = breaksOff(enteredBreak, enteredLunch, legacyEntry);
     document.getElementById("hoursDisplay").textContent += legacyEntry ? "" : "  (breaks " + tot + " min: " + (tot - off) + " paid by DGC, " + off + " off)";
   }
+  if (!recalcHours.inner && state.parts && state.parts.length) { recalcHours.inner = true; try { renderPartsSum(); } finally { recalcHours.inner = false; } }
   return hours;
 }
 
@@ -1308,7 +1457,9 @@ async function saveDay() {
   }
   const newSite = document.getElementById("newSiteInput").value.trim();
   let site = newSite || document.getElementById("siteSelect").value;
-  if (!site) { alert("Please choose or add a site."); return; }
+  if (!site || site === MORE_JOBS) { alert("Please choose or add a site."); return; }
+  const pp = partsProblems();
+  if (pp.length) { alert("Nearly there:\n\n" + pp.join("\n")); return; }
 
   const hours = recalcHours();
   const saveBtn = document.getElementById("saveDayBtn");
@@ -1354,6 +1505,8 @@ async function saveDay() {
   if (error) { alert("Couldn't save: " + error.message); return; }
 
   const pushed = pushToJobPlanner(entry);
+  await pushed; await saveParts(entry);   /* the split needs the day row first */
+  state.recent = null;
   if (state.lateMode) await pushed; /* so Send right after sees the day */
   else await autoConfirmPeriod();
 
@@ -1367,7 +1520,7 @@ async function saveDay() {
 // that doesn't match the client sheet, and press "Send hours to be paid". Nothing here blocks, locks or
 // changes pay or the hours already saved (Ash: "even if they don't press send, still send it").
 // Records go to the Job Planner's dgc_timesheet_other_hours and dgc_timesheet_sent (dgc-ballasalla/staff/timesheet_other_hours.sql).
-const OTHER_KINDS = [["training", "Training (whole time, incl. travel there)"], ["travel", "Travel"], ["yard", "Yard / workshop"], ["other_job", "Another job"], ["other", "Other"]];
+const OTHER_KINDS = [["training", "Training (whole time, incl. travel there)"], ["travel", "Travel"], ["yard", "Yard / workshop"], ["other", "Other"]];
 const OTHER_PAYERS = ["DGC", "Dandara", "Another client"];
 const other = { date: null, kind: "training", payer: "DGC" };
 function payWeekStart(now) {
@@ -1409,7 +1562,7 @@ async function renderPayCard() {
       '<div class="acts"><button class="btn-amber" type="button" onclick="openOther(\'' + d + '\',' + (diff > 0 ? diff : 0) + ')">+ Add other hours</button>' +
       '<button class="btn-quiet" type="button" onclick="markRight(\'' + d + '\')">My hours are right</button></div></div>';
   });
-  h += '<button class="other-btn" type="button" onclick="openOther(null)">+ Other hours (training, travel, another job)</button>';
+  h += '<button class="other-btn" type="button" onclick="openOther(null)">+ Other hours (training, travel)</button>';
   let top = '';
   top += '<button class="save-btn" type="button" style="margin-top:0" onclick="sendForPay()">' + (sent.length ? "Save and Send again" : "Save and Send (by Monday 4pm)") + "</button>";
   top += '<div class="muted" style="margin-top:6px;text-align:center">Once sent, your week is locked in and you\'re paid Tuesday.</div>';
@@ -1516,8 +1669,45 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("focus", checkForNewWeek);
 
+// ---------- Try it (v41, Ash, 26 Nov 2026: "make one on my desktop, staff hours as a test user, so I can see what it looks
+// like"). Open the app with ?demo=1: no login, a made-up person, the real job list and job checks, and NOTHING is saved
+// anywhere (days and job splits are kept in this page only and vanish when it is closed). ----------
+const DEMO = /[?&]demo=1/.test(location.search);
+const DEMO_SITES = [];
+if (DEMO) {
+  const mem = { entries: {}, parts: {}, sites: DEMO_SITES };
+  const chain = (rows) => { const q = { _rows: rows, _f: [],
+    select() { return q; }, eq(c, v) { q._f.push(r => r[c] === v); return q; }, gte(c, v) { q._f.push(r => r[c] >= v); return q; }, lte(c, v) { q._f.push(r => r[c] <= v); return q; },
+    ilike() { return q; }, limit() { return q; }, order() { return q; },
+    maybeSingle() { return Promise.resolve({ data: null, error: null }); },
+    then(ok, bad) { return Promise.resolve({ data: q._rows.filter(r => q._f.every(f => f(r))), error: null }).then(ok, bad); } }; return q; };
+  sb.from = (t) => {
+    if (t === "timesheet_sites") return chain(mem.sites);
+    if (t === "timesheet_entries") return Object.assign(chain(Object.values(mem.entries)), { upsert(e) { mem.entries[e.entry_date] = Object.assign({}, e); return Promise.resolve({ error: null }); } });
+    return Object.assign(chain([]), { insert() { return Promise.resolve({ error: null }); }, upsert() { return Promise.resolve({ error: null }); } });
+  };
+  sb.rpc = (name) => Promise.resolve({ data: name === "ts_site_check" ? { status: "new" } : null, error: null });
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (url, opt) => {
+    const u = String(url), body = opt && opt.body ? JSON.parse(opt.body) : {};
+    const ok = (x) => Promise.resolve(new Response(JSON.stringify(x), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (u.includes("/rpc/ts_save_parts")) { mem.parts[body.p_work_date] = body.p_parts.map((p, i) => Object.assign({ part_no: i + 1, work_date: body.p_work_date }, p)); return ok(body.p_parts.length); }
+    if (u.includes("/rpc/ts_get_parts")) return ok(Object.values(mem.parts).flat().filter(p => p.work_date >= body.p_from && p.work_date <= body.p_to));
+    if (u.includes("/rpc/ts_job_check") || u.includes("/rpc/ts_recent_sites") || u.includes("/rpc/ts_site_counts")) return realFetch(url, opt);
+    if (opt && opt.method && opt.method !== "GET") return ok(null);   // every other write: dropped
+    if (u.startsWith(PLANNER_URL)) return ok([]);                       // other Planner reads: nothing for a made-up person
+    return realFetch(url, opt);
+  };
+}
+
 // Boot
 (async function boot() {
+  if (DEMO) {
+    state.operative = "Test User (try it, nothing is saved)"; state.currentUserId = "demo";
+    try { (await (await fetch(PLANNER_URL + "/rest/v1/rpc/ts_recent_sites", { method: "POST", headers: { apikey: PLANNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ p_days: 365 }) })).json()).forEach(x => x.site && !/\btest\b/i.test(x.site) && DEMO_SITES.push({ name: x.site })); } catch (e) {}
+    document.body.insertAdjacentHTML("afterbegin", '<div style="background:#7c2d12;color:#fff;text-align:center;padding:8px;font-weight:700;position:sticky;top:0;z-index:50">Try it: made-up person, nothing is saved</div>');
+    init(); return;
+  }
   const { data: { session } } = await sb.auth.getSession();
   if (session) {
     const meta = session.user.user_metadata || {};
